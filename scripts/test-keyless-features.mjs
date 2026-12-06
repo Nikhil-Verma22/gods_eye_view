@@ -529,15 +529,24 @@ const KEYLESS_FEATURES = [
     name: 'Shipped 3D GLTF Models',
     category: 'Bundled Datasets',
     assetPath: 'public/models',
-    appPath: 'src/data/modelCatalog.js',
+    appPath: 'src/data/fleetModels.js',
     hasClientFallback: true,
     async test() {
-      const models = ['airplane.glb', 'atr72.glb', 'b789.glb', 'bell206.glb', 'c172.glb', 'citation2.glb', 'jet.glb', 'mq9.glb'];
+      const models = [
+        'iss.glb',
+        'tiangong.glb',
+        'fleet/catalog.json',
+        'fleet/aircraft/a320.glb',
+        'fleet/aircraft/b789.glb',
+        'fleet/aircraft/c172.glb',
+        'fleet/ships/generic_vessel.glb',
+        'fleet/helicopters/generic_heli.glb',
+      ];
       const present = models.filter((m) => existsSync(path.join(ROOT, this.assetPath, m)));
       return {
-        pass: present.length >= 4,
+        pass: present.length === models.length,
         cors: true,
-        details: `${present.length}/${models.length} core 3D aircraft models verified in public/models/`,
+        details: `${present.length}/${models.length} core 3D models & fleet catalog verified in public/models/`,
       };
     },
   },

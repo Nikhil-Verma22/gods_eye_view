@@ -1,9 +1,11 @@
+import { msg } from '../../i18n/marker.js';
 import { readResponseJsonCapped } from '../../sources/httpBody.js';
-import { normalizeFirePerimeterSnapshot } from './records.js';
+import {
+  firePerimeterSnapshot,
+  normalizeFirePerimeterSnapshot,
+} from './records.js';
 
-// A portable export (package.json): no i18n here. Failures stay English data;
-// the Layers panel shows them translated.
-const msg = (text) => text;
+// Failures stay English data. The Layers panel shows them translated.
 
 const WFIGS_ARCGIS_URL =
   'https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/' +
@@ -19,6 +21,7 @@ const WFIGS_ARCGIS_URL =
       'attr_IncidentTypeCategory',
       'attr_FireDiscoveryDateTime',
       'poly_DateCurrent',
+      'poly_PolygonDateTime',
       'attr_FireCause',
       'attr_FireBehaviorGeneral',
       'attr_TotalIncidentPersonnel',
@@ -32,17 +35,23 @@ const WFIGS_ARCGIS_URL =
     f: 'geojson',
   }).toString();
 
-/** Request a normalized snapshot through the bounded WFIGS proxy, with direct ArcGIS REST fallback. */
+/** Request a snapshot through the bounded, same-origin WFIGS proxy, with direct ArcGIS REST fallback on static hosting. */
 export function createWfigsPerimeterSource({
   fetchImpl = (...args) => globalThis.fetch(...args),
 } = {}) {
   return {
+    /**
+     * Current perimeters as fires and their pieces (firePerimeterSnapshot).
+     * The proxy answers from its last snapshot, marked stale, while WFIGS is
+     * unreachable.
+     */
     async getSnapshot({ signal } = {}) {
       signal?.throwIfAborted();
       let response;
       try {
         response = await fetchImpl('/api/fire-perimeters', { signal });
-      } catch {
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err;
         // Proxy fetch failed (e.g. offline or static hosting)
       }
       if (response && response.ok) {
@@ -54,7 +63,13 @@ export function createWfigsPerimeterSource({
         signal?.throwIfAborted();
         if (!Array.isArray(payload?.rows))
           throw new Error(msg('Malformed perimeter snapshot'));
-        return payload.rows;
+        const fetchedAt = Number.isFinite(payload.fetchedAt)
+          ? payload.fetchedAt
+          : null;
+        return firePerimeterSnapshot(payload.rows, {
+          fetchedAt,
+          stale: payload.stale === true,
+        });
       }
       if (response && response.status !== 404) {
         throw new Error(`WFIGS HTTP ${response.status}`);
@@ -65,12 +80,19 @@ export function createWfigsPerimeterSource({
       const directResponse = await fetchImpl(WFIGS_ARCGIS_URL, { signal });
       if (!directResponse.ok)
         throw new Error(`WFIGS HTTP ${directResponse.status}`);
-      const geojson = await directResponse.json();
+      const geojson = await readResponseJsonCapped(
+        directResponse,
+        80 * 1024 * 1024,
+        signal,
+      );
       signal?.throwIfAborted();
       const rows = normalizeFirePerimeterSnapshot(geojson);
       if (!Array.isArray(rows))
         throw new Error(msg('Malformed perimeter snapshot'));
-      return rows;
+      return firePerimeterSnapshot(rows, {
+        fetchedAt: Date.now(),
+        stale: false,
+      });
     },
   };
 }
